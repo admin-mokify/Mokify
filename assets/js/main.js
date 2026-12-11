@@ -25,7 +25,9 @@ document.addEventListener('DOMContentLoaded', () => {
   initVerifyPage();
   initLeaderboardPage();
   initSettingsPage();
+  initHolidaysPage();
   initNotifications();
+  initHoliday();
 });
 
 function initMobileNav() {
@@ -3016,7 +3018,7 @@ async function fetchStaffRoles(session) {
   return { admin, reviewer };
 }
 
-const ADMIN_PAGES = ['admin', 'tikrinimas', 'kodai', 'vartotojai', 'mokyklos'];
+const ADMIN_PAGES = ['admin', 'tikrinimas', 'kodai', 'vartotojai', 'mokyklos', 'sventes'];
 
 // Adds "Administravimas" to the menus, after Pagalba (the account button
 // stays last).
@@ -3077,6 +3079,13 @@ function initAdminPage() {
         if (ended) parts.push(`${ended} ${pluralLt(ended, 'baigėsi', 'baigėsi', 'baigėsi')}`);
         document.getElementById('admin-schools-status').textContent = parts.join(', ');
       });
+      // The holiday running now, if any.
+      reviewRpc(session, 'admin_holidays', {}).then((data) => {
+        const slot = document.getElementById('admin-holidays-status');
+        if (!slot || !data.ok || !Array.isArray(data.holidays)) return;
+        const now = data.holidays.find((h) => h.id === data.current);
+        slot.textContent = now ? `Dabar vyksta: ${now.name}` : '';
+      });
     }
 
     // How many documents are waiting to be checked.
@@ -3093,7 +3102,7 @@ function initAdminPage() {
 }
 
 // Which role each tool needs.
-const ADMIN_TOOL_ROLES = { review: 'reviewer', codes: 'admin', schools: 'admin', users: 'admin' };
+const ADMIN_TOOL_ROLES = { review: 'reviewer', codes: 'admin', schools: 'admin', users: 'admin', holidays: 'admin' };
 
 // The tools list on admin.html: shown in the student's saved order (tools
 // added later come after, in the page's order). The pencil switches on
@@ -5599,7 +5608,7 @@ function initSettingsPage() {
       else status.textContent = NETWORK_FAILED_MSG;
       return;
     }
-    const shown = await Promise.all([initLeaderboardToggle(session), initMessagePrivacy(session)]);
+    const shown = await Promise.all([initLeaderboardToggle(session), initMessagePrivacy(session), initPopsToggle(session)]);
     if (shown.some(Boolean)) status.hidden = true;
     else status.textContent = 'Nepavyko įkelti nustatymų. Pabandyk dar kartą vėliau.';
   });
@@ -6890,5 +6899,539 @@ function initChat() {
 
     setInterval(poll, CHAT_POLL_MS);
     document.addEventListener('visibilitychange', poll);
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Holidays (supabase/updates/2026-12-06-holidays.sql). While an admin's
+// holiday runs, every page gets an accessory on the menu logo, optionally a
+// countdown (bottom left, hidden for 12 hours with its X) and, for logged-in
+// students who haven't switched them off, pops: now and then a small icon at
+// the side of the screen that gives 1 point when clicked. The database rolls
+// the chance, so nothing here decides whether a pop appears.
+// ---------------------------------------------------------------------------
+
+const HOLIDAY_KEY = 'mokify.holiday';
+const COUNTDOWN_HIDE_KEY = 'mokify.countdown.hidden';
+const COUNTDOWN_HIDE_MS = 12 * 60 * 60 * 1000;
+const INK = '#201E1B';
+
+// Accessories are drawn in a 40×48 box laid over the 28 px logo, which sits
+// at x 6–34, y 16–44 of it, so a hat can stick out above.
+const HOLIDAY_ACCESSORIES = [
+  ['santa_hat', 'Kalėdų kepurė', `<g transform="rotate(-8 20 18)"><path d="M7 18 Q11 4 25 3 Q33 3 36 11 L32.5 12.5 Q30.5 8.5 27 8.5 Q30 12.5 31 18 Z" fill="#D64541" stroke="${INK}" stroke-width="1.2" stroke-linejoin="round"/><rect x="5" y="15.5" width="28" height="6" rx="3" fill="#fff" stroke="${INK}" stroke-width="1.2"/><circle cx="35" cy="13" r="3.2" fill="#fff" stroke="${INK}" stroke-width="1.2"/></g>`],
+  ['antlers', 'Elnio ragai', '<g fill="none" stroke="#8B5A2B" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M13 18 C12 12 9 8 6 3"/><path d="M10.3 11 L5 10"/><path d="M11.8 14.5 L15 8.5"/><path d="M27 18 C28 12 31 8 34 3"/><path d="M29.7 11 L35 10"/><path d="M28.2 14.5 L25 8.5"/></g>'],
+  ['snow', 'Sniego kepurė', '<path d="M5.5 21 Q5 15.5 10 15.5 Q12.5 12.5 17 14 Q21 11.5 25 13.5 Q29.5 12.5 32 15.5 Q35.5 16.5 34.5 21 Q32.5 23 30.5 21 Q29 24 26 21.5 Q23 24.5 20 21.5 Q17 24 14.5 21.5 Q12 24.5 10 21.5 Q7.5 23.5 5.5 21 Z" fill="#fff" stroke="#8FA5BC" stroke-width="1.2" stroke-linejoin="round"/><g fill="#8FA5BC"><circle cx="9" cy="8" r="1.3"/><circle cx="20" cy="5" r="1.6"/><circle cx="31" cy="8.5" r="1.2"/></g>'],
+  ['party_hat', 'Vakarėlio kepurėlė', `<g transform="rotate(12 20 18)"><path d="M12 18 L28 18 L20 2.5 Z" fill="#F5B400" stroke="${INK}" stroke-width="1.2" stroke-linejoin="round"/><path d="M14.9 13 L25.1 13 M17.5 8 L22.5 8" stroke="#D64541" stroke-width="2"/><circle cx="20" cy="2.8" r="2.4" fill="#E86FA8" stroke="${INK}" stroke-width="1.1"/></g>`],
+  ['witch_hat', 'Raganos skrybėlė', `<path d="M12 17.5 Q17 10 18.5 1.5 Q22.5 6 31 5 Q25.5 9 28 17.5 Z" fill="#3B2A5A" stroke="${INK}" stroke-width="1.2" stroke-linejoin="round"/><path d="M12.6 15 Q20 16.6 27.4 15 L27.9 17.4 Q20 19 12.1 17.4 Z" fill="#F08A24"/><ellipse cx="20" cy="18.5" rx="17" ry="3.3" fill="#3B2A5A" stroke="${INK}" stroke-width="1.2"/>`],
+  ['bunny_ears', 'Zuikio ausys', `<g transform="rotate(-10 15 18)"><path d="M13 18 C9.5 11 9 1.5 12.8 1.5 C16.6 1.5 17.5 10 17 18 Z" fill="#fff" stroke="${INK}" stroke-width="1.2"/><path d="M14 16 C12 11 11.6 4.5 13 4.5 C14.6 4.5 15.4 10 15.4 16 Z" fill="#F4A7B9"/></g><g transform="rotate(14 25 18)"><path d="M23 18 C21.5 10 21.8 1.5 25.3 1.5 C28.8 1.5 28.6 10 27 18 Z" fill="#fff" stroke="${INK}" stroke-width="1.2"/><path d="M24.2 16 C23.2 10 23.5 4.5 25.2 4.5 C26.9 4.5 26.8 10 25.8 16 Z" fill="#F4A7B9"/></g>`],
+  ['hearts', 'Širdelės', ['#E0457B,4,6,0.36', '#D64541,14,0,0.45', '#F27BA7,26,5,0.33'].map((h) => {
+    const [fill, x, y, s] = h.split(',');
+    return `<path transform="translate(${x} ${y}) scale(${s})" d="M12 21s-7.5-4.6-9.6-9.2C.8 8.2 3 4.5 6.6 4.5c2.1 0 3.6 1.1 5.4 3.1 1.8-2 3.3-3.1 5.4-3.1 3.6 0 5.8 3.7 4.2 7.3C19.5 16.4 12 21 12 21z" fill="${fill}" stroke="${INK}" stroke-width="${(1.1 / s).toFixed(2)}"/>`;
+  }).join('')],
+  ['flag_lt', 'Lietuvos vėliavėlė', `<path d="M27 19 L27 1.5" stroke="#6B4F2A" stroke-width="1.6" stroke-linecap="round"/><rect x="27.6" y="2" width="11" height="3" fill="#FDB913"/><rect x="27.6" y="5" width="11" height="3" fill="#006A44"/><rect x="27.6" y="8" width="11" height="3" fill="#C1272D"/><rect x="27.6" y="2" width="11" height="9" fill="none" stroke="${INK}" stroke-width="0.9"/>`],
+  ['grad_cap', 'Absolvento kepurė', `<path d="M12 12.5 L12 18 Q20 21 28 18 L28 12.5" fill="#2B2A33" stroke="${INK}" stroke-width="1.2"/><path d="M3 10.5 L20 4 L37 10.5 L20 17 Z" fill="#2B2A33" stroke="${INK}" stroke-width="1.2" stroke-linejoin="round"/><path d="M20 10.5 L33 13 L33 20" fill="none" stroke="#F5B400" stroke-width="1.4" stroke-linecap="round"/><circle cx="33" cy="21" r="1.6" fill="#F5B400"/>`],
+  ['sunglasses', 'Akiniai nuo saulės', `<path d="M17.5 27.4 Q20 25.8 22.5 27.4" fill="none" stroke="${INK}" stroke-width="1.6"/><rect x="6.5" y="24.5" width="11.5" height="7.5" rx="3.2" fill="${INK}" stroke="#fff" stroke-width="1"/><rect x="22" y="24.5" width="11.5" height="7.5" rx="3.2" fill="${INK}" stroke="#fff" stroke-width="1"/><path d="M8.8 26.6 L11.3 26.6 M24.3 26.6 L26.8 26.6" stroke="#fff" stroke-width="1.2" stroke-linecap="round" opacity=".75"/>`],
+];
+
+// Pop icons, in a 48×48 box.
+const POP_ICONS = [
+  ['santa_hat', 'Kalėdų kepurė', `<path d="M8 34 Q14 8 32 7 Q42 7 44 20 L38.5 22 Q36.5 15 32.5 15 Q36 22 37 34 Z" fill="#D64541" stroke="${INK}" stroke-width="2" stroke-linejoin="round"/><rect x="5" y="31" width="35" height="9" rx="4.5" fill="#fff" stroke="${INK}" stroke-width="2"/><circle cx="42" cy="23" r="4.5" fill="#fff" stroke="${INK}" stroke-width="2"/>`],
+  ['gift', 'Dovana', `<rect x="8" y="19" width="32" height="23" rx="3" fill="#D64541" stroke="${INK}" stroke-width="2"/><rect x="5" y="13" width="38" height="8" rx="2.5" fill="#E35D57" stroke="${INK}" stroke-width="2"/><rect x="21" y="13" width="6" height="29" fill="#F5B400" stroke="${INK}" stroke-width="2"/><path d="M24 13 C18 3 9.5 6 14 11 C16 13 21 13 24 13 Z M24 13 C30 3 38.5 6 34 11 C32 13 27 13 24 13 Z" fill="#F5B400" stroke="${INK}" stroke-width="2" stroke-linejoin="round"/>`],
+  ['snowflake', 'Snaigė', ['0', '60', '120'].map((a) => `<path transform="rotate(${a} 24 24)" d="M24 6 L24 42 M24 12.5 L19 8 M24 12.5 L29 8 M24 35.5 L19 40 M24 35.5 L29 40" fill="none" stroke="#3E83C1" stroke-width="3.2" stroke-linecap="round"/>`).join('')],
+  ['tree', 'Eglutė', `<rect x="20.5" y="39" width="7" height="6" fill="#8B5A2B" stroke="${INK}" stroke-width="2"/><path d="M24 6 L35 20 L30 20 L39 31 L33 31 L41 40 L7 40 L15 31 L9 31 L18 20 L13 20 Z" fill="#3C7A54" stroke="${INK}" stroke-width="2" stroke-linejoin="round"/><circle cx="20" cy="26" r="2.2" fill="#D64541"/><circle cx="29" cy="33" r="2.2" fill="#F5B400"/><circle cx="17" cy="35" r="2.2" fill="#F5B400"/><path d="M24 1.5 L25.6 4.8 L29.2 5.2 L26.5 7.6 L27.3 11.2 L24 9.4 L20.7 11.2 L21.5 7.6 L18.8 5.2 L22.4 4.8 Z" fill="#F5B400" stroke="${INK}" stroke-width="1.4" stroke-linejoin="round"/>`],
+  ['ornament', 'Eglutės žaisliukas', `<rect x="19" y="5" width="10" height="7" rx="1.5" fill="#F5B400" stroke="${INK}" stroke-width="2"/><circle cx="24" cy="28" r="15" fill="#D64541" stroke="${INK}" stroke-width="2"/><path d="M9.5 25.5 Q24 32.5 38.5 25.5" fill="none" stroke="#F5B400" stroke-width="3"/><path d="M15.5 21 Q18 16.5 23 15.5" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" opacity=".7"/>`],
+  ['pumpkin', 'Moliūgas', `<path d="M24 13 C12 11 5 18 5 28 C5 38 13 43 24 43 C35 43 43 38 43 28 C43 18 36 11 24 13 Z" fill="#F08A24" stroke="${INK}" stroke-width="2"/><path d="M24 13 C18.5 20 18.5 36 24 43 M24 13 C29.5 20 29.5 36 24 43 M14 15 C9.5 22 10.5 36 16.5 42 M34 15 C38.5 22 37.5 36 31.5 42" fill="none" stroke="${INK}" stroke-width="1.6" opacity=".45"/><path d="M23 13 Q22 7 26 4.5 L28.5 6.5 Q25.6 9 26.2 13 Z" fill="#3C7A54" stroke="${INK}" stroke-width="1.6" stroke-linejoin="round"/>`],
+  ['ghost', 'Vaiduoklis', `<path d="M10 42 L10 22 C10 12 16 6 24 6 C32 6 38 12 38 22 L38 42 L33 38 L28.5 42 L24 38 L19.5 42 L15 38 Z" fill="#fff" stroke="${INK}" stroke-width="2" stroke-linejoin="round"/><ellipse cx="19" cy="21" rx="2.3" ry="3.2" fill="${INK}"/><ellipse cx="29" cy="21" rx="2.3" ry="3.2" fill="${INK}"/><ellipse cx="24" cy="29.5" rx="2.6" ry="3.2" fill="${INK}"/>`],
+  ['egg', 'Margutis', `<path d="M24 5 C14 5 8 20 8 29 C8 38 15 44 24 44 C33 44 40 38 40 29 C40 20 34 5 24 5 Z" fill="#7FC8A9" stroke="${INK}" stroke-width="2"/><path d="M9.6 23.5 L14 19.5 L18.5 23.5 L23 19.5 L27.5 23.5 L32 19.5 L38.4 23.5" fill="none" stroke="#fff" stroke-width="2.6" stroke-linejoin="round"/><g fill="#F5B400"><circle cx="16" cy="32" r="2.2"/><circle cx="24" cy="34" r="2.2"/><circle cx="32" cy="32" r="2.2"/></g>`],
+  ['heart', 'Širdelė', `<path transform="translate(0 1.5) scale(2)" d="M12 21s-7.5-4.6-9.6-9.2C.8 8.2 3 4.5 6.6 4.5c2.1 0 3.6 1.1 5.4 3.1 1.8-2 3.3-3.1 5.4-3.1 3.6 0 5.8 3.7 4.2 7.3C19.5 16.4 12 21 12 21z" fill="#E0457B" stroke="${INK}" stroke-width="1" stroke-linejoin="round"/>`],
+  ['flag_lt', 'Trispalvė', `<path d="M10 44 L10 5" stroke="#6B4F2A" stroke-width="3" stroke-linecap="round"/><path d="M11 7 Q19 3.5 27 7 T43 7 L43 14 Q35 10.5 27 14 T11 14 Z" fill="#FDB913"/><path d="M11 14 Q19 10.5 27 14 T43 14 L43 21 Q35 17.5 27 21 T11 21 Z" fill="#006A44"/><path d="M11 21 Q19 17.5 27 21 T43 21 L43 28 Q35 24.5 27 28 T11 28 Z" fill="#C1272D"/><path d="M11 7 Q19 3.5 27 7 T43 7 L43 28 Q35 24.5 27 28 T11 28 Z" fill="none" stroke="${INK}" stroke-width="2" stroke-linejoin="round"/>`],
+  ['star', 'Žvaigždė', `<path d="M24 4 L29.6 16.5 L43 17.8 L32.8 26.8 L35.8 40 L24 33 L12.2 40 L15.2 26.8 L5 17.8 L18.4 16.5 Z" fill="#F5B400" stroke="${INK}" stroke-width="2" stroke-linejoin="round"/>`],
+  ['candy', 'Saldainis', `<path d="M30 44 L30 16 C30 9 25 5.5 20.5 5.5 C15 5.5 11.5 10 11.5 15" fill="none" stroke="${INK}" stroke-width="10" stroke-linecap="round"/><path d="M30 44 L30 16 C30 9 25 5.5 20.5 5.5 C15 5.5 11.5 10 11.5 15" fill="none" stroke="#fff" stroke-width="6.4" stroke-linecap="round"/><path d="M30 44 L30 16 C30 9 25 5.5 20.5 5.5 C15 5.5 11.5 10 11.5 15" fill="none" stroke="#D64541" stroke-width="6.4" stroke-dasharray="4 4"/>`],
+];
+
+const ACCESSORY_MAP = new Map(HOLIDAY_ACCESSORIES.map(([key, label, markup]) => [key, { label, markup }]));
+const POP_MAP = new Map(POP_ICONS.map(([key, label, markup]) => [key, { label, markup }]));
+
+function buildArt(viewBox, markup, className) {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('viewBox', viewBox);
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('focusable', 'false');
+  svg.setAttribute('class', className);
+  svg.innerHTML = markup;
+  return svg;
+}
+
+// The logo with an accessory on it (or none), for the menu and the
+// holidays tool. `img` is the logo picture.
+function setLogoAccessory(img, key) {
+  let mark = img.parentElement && img.parentElement.classList.contains('brand-mark') ? img.parentElement : null;
+  if (!mark) {
+    mark = document.createElement('span');
+    mark.className = 'brand-mark';
+    img.before(mark);
+    mark.append(img);
+  }
+  mark.querySelector('.brand-accessory')?.remove();
+  const item = key && ACCESSORY_MAP.get(key);
+  if (item) mark.append(buildArt('0 0 40 48', item.markup, 'brand-accessory'));
+}
+
+function readCachedHoliday() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(HOLIDAY_KEY));
+    return saved && 'holiday' in saved ? saved : null;
+  } catch {
+    return null;
+  }
+}
+
+function initHoliday() {
+  // Meetings, lessons and the messages page are for working: there only
+  // the logo changes.
+  const quiet = Boolean(document.getElementById('meet') || document.getElementById('chat'));
+  const apply = (holiday) => {
+    document.querySelectorAll('.nav-shell .brand img').forEach((img) => setLogoAccessory(img, holiday && holiday.accessory));
+    if (!quiet) showHolidayCountdown(holiday && holiday.countdown);
+  };
+
+  // The last known holiday right away (no flicker), then the current one.
+  const cached = readCachedHoliday();
+  if (cached) apply(cached.holiday);
+  callApi('/rest/v1/rpc/holiday_now', { body: {} }).then((res) => {
+    if (!res.ok || !res.data || res.data.ok !== true) return;
+    const holiday = res.data.holiday || null;
+    try {
+      localStorage.setItem(HOLIDAY_KEY, JSON.stringify({ holiday }));
+    } catch {
+      // Storage blocked: it's simply asked for again on the next page.
+    }
+    if (!cached || JSON.stringify(cached.holiday) !== JSON.stringify(holiday)) apply(holiday);
+    if (holiday && holiday.pops && !quiet && readSession()) rollPop();
+  });
+}
+
+// "Nemokamas laikotarpis baigiasi po 12 d. 04:33:21", bottom left.
+function showHolidayCountdown(countdown) {
+  document.querySelector('.holiday-countdown')?.remove();
+  clearInterval(showHolidayCountdown.timer);
+  if (!countdown || !countdown.text || !countdown.ends_at) return;
+  const end = Date.parse(countdown.ends_at);
+  if (!(end > Date.now())) return;
+  try {
+    if (Number(localStorage.getItem(COUNTDOWN_HIDE_KEY)) > Date.now()) return;
+  } catch {
+    // Storage blocked: it can't stay hidden, so it's shown.
+  }
+
+  const box = document.createElement('aside');
+  box.className = 'holiday-countdown';
+  box.setAttribute('aria-label', 'Atgalinis laikmatis');
+  const text = textEl('p', 'holiday-countdown-text', countdown.text);
+  const time = textEl('p', 'holiday-countdown-time', '');
+  time.setAttribute('role', 'timer');
+  const close = document.createElement('button');
+  close.type = 'button';
+  close.className = 'holiday-countdown-close';
+  close.setAttribute('aria-label', 'Paslėpti 12 valandų');
+  close.title = 'Paslėpti 12 valandų';
+  close.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+  box.append(text, time, close);
+
+  const two = (n) => String(n).padStart(2, '0');
+  const tick = () => {
+    const left = Math.max(0, end - Date.now());
+    if (!left) {
+      clearInterval(showHolidayCountdown.timer);
+      box.remove();
+      return;
+    }
+    const s = Math.floor(left / 1000);
+    const days = Math.floor(s / 86400);
+    const clock = `${two(Math.floor((s % 86400) / 3600))}:${two(Math.floor((s % 3600) / 60))}:${two(s % 60)}`;
+    time.textContent = days ? `${days} d. ${clock}` : clock;
+  };
+  close.addEventListener('click', () => {
+    try {
+      localStorage.setItem(COUNTDOWN_HIDE_KEY, String(Date.now() + COUNTDOWN_HIDE_MS));
+    } catch {
+      // Storage blocked: hidden until the next page only.
+    }
+    clearInterval(showHolidayCountdown.timer);
+    box.remove();
+  });
+  tick();
+  showHolidayCountdown.timer = setInterval(tick, 1000);
+  document.body.append(box);
+}
+
+// Asks the database whether a pop appears on this page.
+async function rollPop() {
+  const session = await getSession();
+  if (!session) return;
+  const res = await callApi('/rest/v1/rpc/pop_roll', { body: {}, token: session.access_token });
+  const pop = res.ok && res.data && res.data.ok === true ? res.data.pop : null;
+  if (!pop || !pop.id || !POP_MAP.has(pop.icon)) return;
+  setTimeout(() => showPop(pop), 1500 + Math.random() * 2500);
+}
+
+function showPop(pop) {
+  if (document.querySelector('.pop')) return;
+  const { label, markup } = POP_MAP.get(pop.icon);
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = `pop pop--${Math.random() < 0.5 ? 'left' : 'right'}`;
+  btn.style.top = `${25 + Math.random() * 40}%`;
+  btn.setAttribute('aria-label', `${label}. Paspausk ir gauk tašką`);
+  btn.append(buildArt('0 0 48 48', markup, 'pop-icon'));
+  const status = textEl('span', 'sr-only', '');
+  status.setAttribute('role', 'status');
+
+  btn.addEventListener('click', async () => {
+    if (btn.classList.contains('is-busy')) return;
+    btn.classList.add('is-busy');
+    const session = await getSession();
+    const res = session
+      ? await callApi('/rest/v1/rpc/pop_claim', { body: { p_pop: pop.id }, token: session.access_token })
+      : { ok: false };
+    if (res.ok && res.data && res.data.ok === true) {
+      btn.classList.add('is-caught');
+      btn.append(textEl('span', 'pop-plus', '+1'));
+      status.textContent = 'Gavai 1 tašką!';
+    } else {
+      btn.classList.add('is-gone');
+    }
+    btn.disabled = true;
+    setTimeout(() => btn.remove(), 1400);
+    setTimeout(() => status.remove(), 4000);
+  });
+  document.body.append(btn, status);
+}
+
+// nustatymai.html: the "Popai" switch (on by default).
+async function initPopsToggle(session) {
+  const group = document.getElementById('settings-other');
+  const box = document.getElementById('settings-pops');
+  if (!group || !box) return false;
+  const res = await callApi('/rest/v1/rpc/my_pops_enabled', { body: {}, token: session.access_token });
+  if (!res.ok || !res.data || res.data.ok !== true) return false;
+  box.checked = res.data.enabled !== false;
+  group.hidden = false;
+  const error = document.getElementById('settings-error');
+  box.addEventListener('change', async () => {
+    const on = box.checked;
+    box.disabled = true;
+    showBanner(error, '');
+    const current = await getSession();
+    const saved = current
+      ? await callApi('/rest/v1/rpc/set_pops_enabled', { body: { p_enabled: on }, token: current.access_token })
+      : { ok: false, status: 0 };
+    box.disabled = false;
+    if (!saved.ok || !saved.data || saved.data.ok !== true) {
+      box.checked = !on;
+      showBanner(error, saved.status === 0 ? NETWORK_FAILED_MSG : 'Nepavyko išsaugoti. Pabandyk dar kartą.');
+    }
+  });
+  return true;
+}
+
+// ---------------------------------------------------------------------------
+// The holidays tool (sventes.html), for admins.
+// ---------------------------------------------------------------------------
+
+const HOLIDAY_ERRORS = {
+  network: NETWORK_FAILED_MSG,
+  bad_name: 'Įvesk pavadinimą (iki 60 simbolių).',
+  bad_dates: 'Pabaiga negali būti anksčiau už pradžią, o šventė gali trukti iki metų.',
+  bad_countdown: 'Laikmačiui reikia ir teksto, ir pabaigos laiko.',
+  bad_pops: 'Tikimybė gali būti nuo 1 iki 100 %, o dienos riba – nuo 1 iki 50.',
+  bad_choice: 'Pasirink aksesuarą ir popą iš sąrašo.',
+  not_found: 'Šios šventės nebėra. Atnaujink puslapį.',
+  missing: 'Šventės dar neįjungtos: reikia paleisti duomenų bazės atnaujinimą.',
+  failed: 'Nepavyko. Pabandyk dar kartą.',
+};
+
+// "2026-12-24T18:00" for a datetime-local field, in this computer's time.
+function localDateTime(iso) {
+  const d = new Date(iso);
+  const two = (n) => String(n).padStart(2, '0');
+  return `${isoDay(d)}T${two(d.getHours())}:${two(d.getMinutes())}`;
+}
+
+function initHolidaysPage() {
+  const page = document.getElementById('holidays');
+  if (!page) return;
+  if (!readSession()) {
+    window.location.replace('prisijungti.html?next=sventes.html');
+    return;
+  }
+
+  const view = document.getElementById('holidays-view');
+  const list = document.getElementById('holidays-list');
+  const status = document.getElementById('holidays-status');
+  const error = document.getElementById('holidays-error');
+  const newBtn = document.getElementById('holiday-new');
+  const form = document.getElementById('holiday-form');
+  const formTitle = document.getElementById('holiday-form-title');
+  const formError = document.getElementById('holiday-form-error');
+  const nameInput = document.getElementById('holiday-name');
+  const startsInput = document.getElementById('holiday-starts');
+  const endsInput = document.getElementById('holiday-ends');
+  const enabledBox = document.getElementById('holiday-enabled');
+  const accessoryBox = document.getElementById('holiday-accessories');
+  const countdownOn = document.getElementById('holiday-countdown-on');
+  const countdownFields = document.getElementById('holiday-countdown-fields');
+  const countdownText = document.getElementById('holiday-countdown-text');
+  const countdownEnds = document.getElementById('holiday-countdown-ends');
+  const popsOn = document.getElementById('holiday-pops-on');
+  const popsFields = document.getElementById('holiday-pops-fields');
+  const popBox = document.getElementById('holiday-pop-icons');
+  const chanceInput = document.getElementById('holiday-pop-chance');
+  const limitInput = document.getElementById('holiday-pop-limit');
+  const saveBtn = document.getElementById('holiday-save');
+  const deleteBtn = document.getElementById('holiday-delete');
+  const confirmDialog = document.getElementById('holiday-confirm');
+  const confirmError = document.getElementById('holiday-confirm-error');
+  let session = null;
+  let holidays = [];
+  let current = null;
+  let today = isoDay(new Date());
+  let editing = null; // the holiday being changed; null for a new one
+
+  const rpc = async (fn, params) => reviewRpc((await getSession()) || session, fn, params);
+  const deny = () => {
+    page.hidden = true;
+    document.getElementById('holidays-denied').hidden = false;
+  };
+
+  // The pickers: the logo with each accessory, and each pop icon.
+  const choice = (group, value, label, art) => {
+    const id = `${group}-${value || 'none'}`;
+    const wrap = document.createElement('span');
+    wrap.className = 'holiday-choice';
+    const input = document.createElement('input');
+    input.type = 'radio';
+    input.name = group;
+    input.value = value;
+    input.id = id;
+    input.className = 'title-icon-input';
+    const lab = document.createElement('label');
+    lab.htmlFor = id;
+    lab.className = 'title-icon holiday-choice-label';
+    lab.title = label;
+    lab.append(art, textEl('span', 'sr-only', label));
+    wrap.append(input, lab);
+    return wrap;
+  };
+  const logoArt = (key) => {
+    const holder = document.createElement('span');
+    holder.className = 'holiday-logo';
+    const img = document.createElement('img');
+    img.src = 'assets/img/logo-mark.png';
+    img.alt = '';
+    img.width = 28;
+    img.height = 28;
+    holder.append(img);
+    setLogoAccessory(img, key);
+    return holder;
+  };
+  accessoryBox.append(
+    choice('accessory', '', 'Be aksesuaro', logoArt(null)),
+    ...HOLIDAY_ACCESSORIES.map(([key, label]) => choice('accessory', key, label, logoArt(key))),
+  );
+  popBox.append(...POP_ICONS.map(([key, label, markup]) => choice('pop', key, label, buildArt('0 0 48 48', markup, 'holiday-pop-art'))));
+  accessoryBox.setAttribute('role', 'radiogroup');
+  accessoryBox.setAttribute('aria-label', 'Logotipo aksesuaras');
+  popBox.setAttribute('role', 'radiogroup');
+  popBox.setAttribute('aria-label', 'Popo ženkliukas');
+  const picked = (group) => form.querySelector(`input[name="${group}"]:checked`)?.value || '';
+  const pick = (group, value) => {
+    const input = form.querySelector(`input[name="${group}"][value="${value || ''}"]`);
+    if (input) input.checked = true;
+  };
+
+  countdownOn.addEventListener('change', () => { countdownFields.hidden = !countdownOn.checked; });
+  popsOn.addEventListener('change', () => {
+    popsFields.hidden = !popsOn.checked;
+    if (popsOn.checked && !picked('pop')) pick('pop', POP_ICONS[0][0]);
+  });
+
+  const setError = (input, message) => {
+    const field = input.closest('.field');
+    field.classList.toggle('has-error', Boolean(message));
+    field.querySelector('.field-error').textContent = message || '';
+    input.setAttribute('aria-invalid', message ? 'true' : 'false');
+  };
+  const fields = [nameInput, startsInput, endsInput, countdownText, countdownEnds, chanceInput, limitInput];
+
+  // --- The list ---
+  const stateOf = (h) => {
+    if (!h.enabled) return 'Išjungta';
+    if (h.id === current) return 'Vyksta dabar';
+    if (h.ends_on < today) return 'Baigėsi';
+    if (h.starts_on > today) return 'Prasidės';
+    return 'Vyksta kartu su kita švente';
+  };
+  const render = () => {
+    list.replaceChildren(...holidays.map((h) => {
+      const li = document.createElement('li');
+      li.className = `holiday-item${h.id === current ? ' is-current' : ''}`;
+      const text = document.createElement('div');
+      text.className = 'holiday-item-text';
+      text.append(
+        textEl('h2', 'holiday-item-name', h.name),
+        textEl('p', 'holiday-item-meta', `${formatLtDate(h.starts_on)} – ${formatLtDate(h.ends_on)} ${stateOf(h)}`),
+      );
+      const extras = [];
+      if (h.countdown_ends_at) extras.push(`Laikmatis iki ${formatLessonTime(h.countdown_ends_at)}`);
+      if (h.pop_icon) extras.push(`Popai: ${h.pop_chance} %, iki ${h.pop_daily_limit} per dieną; pasirodė ${h.popped}, paspausta ${h.clicked}`);
+      if (extras.length) text.append(textEl('p', 'holiday-item-meta text-muted', extras.join('. ')));
+      const edit = textEl('button', 'btn btn-ghost btn-sm', 'Keisti');
+      edit.type = 'button';
+      edit.addEventListener('click', () => openForm(h));
+      li.append(logoArt(h.accessory), text, edit);
+      return li;
+    }));
+    status.textContent = holidays.length ? '' : 'Švenčių dar nėra.';
+    status.hidden = Boolean(holidays.length);
+  };
+
+  async function load() {
+    const res = await rpc('admin_holidays', {});
+    if (res.error === 'forbidden') {
+      deny();
+      return;
+    }
+    if (!res.ok || !Array.isArray(res.holidays)) {
+      status.textContent = HOLIDAY_ERRORS[res.error] || HOLIDAY_ERRORS.failed;
+      return;
+    }
+    holidays = res.holidays;
+    current = res.current || null;
+    today = res.today || today;
+    newBtn.hidden = false;
+    render();
+  }
+
+  // --- The form ---
+  function openForm(h) {
+    editing = h || null;
+    fields.forEach((input) => setError(input, ''));
+    showBanner(formError, '');
+    formTitle.textContent = h ? h.name : 'Nauja šventė';
+    nameInput.value = h ? h.name : '';
+    startsInput.value = h ? h.starts_on : today;
+    endsInput.value = h ? h.ends_on : today;
+    enabledBox.checked = h ? h.enabled : true;
+    pick('accessory', h ? h.accessory : '');
+    countdownOn.checked = Boolean(h && h.countdown_ends_at);
+    countdownText.value = h && h.countdown_text ? h.countdown_text : '';
+    countdownEnds.value = h && h.countdown_ends_at ? localDateTime(h.countdown_ends_at) : '';
+    countdownFields.hidden = !countdownOn.checked;
+    popsOn.checked = Boolean(h && h.pop_icon);
+    form.querySelectorAll('input[name="pop"]').forEach((r) => { r.checked = false; });
+    if (h && h.pop_icon) pick('pop', h.pop_icon);
+    chanceInput.value = h ? h.pop_chance : 10;
+    limitInput.value = h ? h.pop_daily_limit : 5;
+    popsFields.hidden = !popsOn.checked;
+    deleteBtn.hidden = !h;
+    view.hidden = true;
+    form.hidden = false;
+    formTitle.focus();
+    window.scrollTo({ top: 0 });
+  }
+  function closeForm() {
+    form.hidden = true;
+    view.hidden = false;
+  }
+  newBtn.addEventListener('click', () => openForm(null));
+  document.getElementById('holiday-cancel').addEventListener('click', closeForm);
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    fields.forEach((input) => setError(input, ''));
+    showBanner(formError, '');
+    let bad = null;
+    const flag = (input, message) => {
+      setError(input, message);
+      bad = bad || input;
+    };
+    const name = nameInput.value.trim();
+    if (!name) flag(nameInput, 'Įvesk pavadinimą.');
+    if (!startsInput.value) flag(startsInput, 'Pasirink pradžios datą.');
+    if (!endsInput.value) flag(endsInput, 'Pasirink pabaigos datą.');
+    else if (startsInput.value && endsInput.value < startsInput.value) flag(endsInput, 'Pabaiga negali būti anksčiau už pradžią.');
+    if (countdownOn.checked) {
+      if (!countdownText.value.trim()) flag(countdownText, 'Įvesk tekstą.');
+      if (!countdownEnds.value) flag(countdownEnds, 'Pasirink, kada laikmatis baigiasi.');
+    }
+    const chance = Number(chanceInput.value);
+    const limit = Number(limitInput.value);
+    if (popsOn.checked) {
+      if (!Number.isInteger(chance) || chance < 1 || chance > 100) flag(chanceInput, 'Nuo 1 iki 100.');
+      if (!Number.isInteger(limit) || limit < 1 || limit > 50) flag(limitInput, 'Nuo 1 iki 50.');
+    }
+    if (bad) {
+      bad.focus();
+      return;
+    }
+
+    const params = {
+      name,
+      starts_on: startsInput.value,
+      ends_on: endsInput.value,
+      enabled: enabledBox.checked,
+      accessory: picked('accessory') || null,
+      countdown_text: countdownOn.checked ? countdownText.value.trim() : null,
+      countdown_ends_at: countdownOn.checked ? new Date(countdownEnds.value).toISOString() : null,
+      pop_icon: popsOn.checked ? picked('pop') || null : null,
+      pop_chance: popsOn.checked ? chance : (editing ? editing.pop_chance : 10),
+      pop_daily_limit: popsOn.checked ? limit : (editing ? editing.pop_daily_limit : 5),
+    };
+    if (editing) params.id = editing.id;
+    setBusy(saveBtn, true, 'Saugoma…');
+    const res = await rpc('admin_holiday_save', { p: params });
+    setBusy(saveBtn, false);
+    if (!res.ok) {
+      showBanner(formError, HOLIDAY_ERRORS[res.error] || HOLIDAY_ERRORS.failed);
+      return;
+    }
+    // This browser sees the change on its next page straight away.
+    try { localStorage.removeItem(HOLIDAY_KEY); } catch { /* nothing stored */ }
+    closeForm();
+    await load();
+  });
+
+  deleteBtn.addEventListener('click', () => {
+    if (!editing) return;
+    document.getElementById('holiday-confirm-text').textContent = `„${editing.name}“ bus ištrinta. Už popus jau gauti taškai liks.`;
+    showBanner(confirmError, '');
+    confirmDialog.showModal();
+  });
+  document.getElementById('holiday-confirm-ok').addEventListener('click', async (e) => {
+    if (!editing) return;
+    const btn = e.currentTarget;
+    setBusy(btn, true, 'Trinama…');
+    const res = await rpc('admin_holiday_delete', { p_id: editing.id });
+    setBusy(btn, false);
+    if (!res.ok) {
+      showBanner(confirmError, HOLIDAY_ERRORS[res.error] || HOLIDAY_ERRORS.failed);
+      return;
+    }
+    try { localStorage.removeItem(HOLIDAY_KEY); } catch { /* nothing stored */ }
+    confirmDialog.close();
+    closeForm();
+    await load();
+  });
+
+  getSession().then(async (s) => {
+    if (!s) {
+      if (!readSession()) window.location.replace('prisijungti.html?next=sventes.html');
+      else showBanner(error, NETWORK_FAILED_MSG);
+      return;
+    }
+    session = s;
+    load();
   });
 }

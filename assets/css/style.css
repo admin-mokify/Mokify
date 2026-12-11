@@ -407,7 +407,7 @@ h3, .h3 {
 }
 /* Logged out, the menu has only Apie, Lyderiai and Pagalba: a smaller
    island, with the links next to the buttons instead of alone in the middle. */
-:root:not(.signed-in) .site-header { max-width: 680px; }
+:root:not(.signed-in) .site-header { max-width: 730px; }
 :root:not(.signed-in) .nav-links { margin-left: auto; }
 
 /* Dark-glass variant floating over a full-bleed hero photo, until scrolled */
@@ -3412,4 +3412,268 @@ html.in-meeting .skip-link { display: none; }
 .sr-only {
   position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
   overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0;
+}
+
+/* ==========================================================================
+   Holidays: logo accessory, countdown, pops (main.js "Holidays")
+   ========================================================================== */
+
+/* The accessory is a 40×48 drawing laid over the 28 px logo, reaching
+   16 px above it. */
+.brand-mark { position: relative; display: inline-flex; flex-shrink: 0; }
+.brand-accessory {
+  position: absolute;
+  left: -6px;
+  top: -16px;
+  width: 40px;
+  height: 48px;
+  overflow: visible;
+  pointer-events: none;
+}
+
+/* Countdown, bottom left; its X hides it for 12 hours. */
+.holiday-countdown {
+  position: fixed;
+  left: var(--space-4);
+  bottom: var(--space-4);
+  z-index: 90;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: var(--space-3);
+  max-width: min(320px, calc(100vw - 32px));
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
+  background: var(--paper-raised);
+  border: 1.5px solid var(--ink-900);
+  border-radius: var(--radius-md);
+  box-shadow: var(--stamp-sm);
+  animation: countdown-in 0.5s var(--ease-out) both;
+}
+.holiday-countdown-text { grid-column: 1; font-size: 0.82rem; font-weight: 600; line-height: 1.3; color: var(--ink-700); }
+.holiday-countdown-time { grid-column: 1; font-size: 1.05rem; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: 0.01em; }
+.holiday-countdown-close {
+  grid-column: 2;
+  grid-row: 1 / 3;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-500);
+  cursor: pointer;
+}
+.holiday-countdown-close:hover { background: rgba(32, 30, 27, 0.08); color: var(--ink-900); }
+.holiday-countdown-close:focus-visible { outline: 3px solid var(--pen-blue); outline-offset: 1px; }
+html.in-meeting .holiday-countdown { display: none; }
+@keyframes countdown-in {
+  from { opacity: 0; translate: 0 12px; }
+  to { opacity: 1; translate: 0 0; }
+}
+
+/* A pop: slides in from the side, then sways gently. */
+.pop {
+  position: fixed;
+  z-index: 95;
+  width: 52px;
+  height: 52px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.pop--left { left: 10px; animation: pop-in-left 0.7s var(--ease-out) both; }
+.pop--right { right: 10px; animation: pop-in-right 0.7s var(--ease-out) both; }
+.pop-icon {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  filter: drop-shadow(0 3px 0 rgba(32, 30, 27, 0.22));
+  animation: pop-sway 2.6s ease-in-out 0.7s infinite;
+  transition: scale var(--dur-fast) var(--ease-out);
+}
+.pop:hover .pop-icon { scale: 1.12; }
+.pop:focus-visible { outline: 3px solid var(--pen-blue); outline-offset: 3px; }
+.pop.is-caught .pop-icon { animation: pop-catch 0.45s var(--ease-out) forwards; }
+.pop.is-gone { animation: pop-gone 0.4s ease forwards; }
+.pop:disabled { cursor: default; }
+.pop-plus {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  padding: 2px 9px;
+  border: 1.5px solid var(--ink-900);
+  border-radius: 999px;
+  background: linear-gradient(180deg, #FFE07A 0%, #F5B400 100%);
+  color: var(--ink-900);
+  font-weight: 700;
+  font-size: 1rem;
+  white-space: nowrap;
+  translate: -50% -50%;
+  animation: pop-plus 1.3s var(--ease-out) forwards;
+}
+@keyframes pop-in-left {
+  from { opacity: 0; transform: translateX(-70px) rotate(-25deg); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes pop-in-right {
+  from { opacity: 0; transform: translateX(70px) rotate(25deg); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes pop-sway {
+  0%, 100% { translate: 0 0; rotate: -6deg; }
+  50% { translate: 0 -5px; rotate: 6deg; }
+}
+@keyframes pop-catch {
+  40% { scale: 1.35; opacity: 1; }
+  100% { scale: 0.2; opacity: 0; }
+}
+@keyframes pop-gone { to { opacity: 0; scale: 0.6; } }
+@keyframes pop-plus {
+  0% { opacity: 0; translate: -50% -30%; }
+  20% { opacity: 1; translate: -50% -80%; }
+  75% { opacity: 1; translate: -50% -150%; }
+  100% { opacity: 0; translate: -50% -180%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pop--left, .pop--right, .holiday-countdown { animation: pop-fade-in 0.3s ease both; }
+  .pop-icon { animation: none; }
+  @keyframes pop-fade-in { from { opacity: 0; } to { opacity: 1; } }
+}
+@media print { .pop, .holiday-countdown { display: none; } }
+@media (max-width: 599px) {
+  .pop { width: 44px; height: 44px; }
+  .pop--left { left: 4px; }
+  .pop--right { right: 4px; }
+}
+
+/* Settings: a row with a name, an (i) explanation and an on/off switch. */
+.settings-switch-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); }
+.settings-switch-name { display: flex; align-items: center; gap: var(--space-1); }
+.settings-switch-row .settings-item-title { margin: 0; cursor: pointer; }
+.info-tip { position: relative; display: inline-flex; }
+.info-tip-button {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-500);
+  cursor: help;
+}
+.info-tip-button:hover { color: var(--ink-900); }
+.info-tip-button:focus-visible { outline: 3px solid var(--pen-blue); outline-offset: 1px; }
+.info-tip-bubble {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: -6px;
+  z-index: 5;
+  width: max-content;
+  max-width: min(240px, calc(100vw - 64px));
+  padding: var(--space-2) var(--space-3);
+  border: 1.5px solid var(--ink-900);
+  border-radius: var(--radius-sm);
+  background: var(--ink-900);
+  box-shadow: var(--stamp-sm);
+  color: var(--white);
+  font-size: 0.85rem;
+  font-weight: 600;
+  line-height: 1.35;
+  pointer-events: none;
+  opacity: 0;
+  translate: 0 4px;
+  transition: opacity var(--dur-fast) ease, translate var(--dur-fast) ease;
+}
+.info-tip-bubble::after {
+  content: "";
+  position: absolute;
+  top: 100%;
+  left: 14px;
+  border: 6px solid transparent;
+  border-top-color: var(--ink-900);
+}
+.info-tip:hover .info-tip-bubble,
+.info-tip-button:focus + .info-tip-bubble { opacity: 1; translate: 0 0; }
+
+.switch {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  flex-shrink: 0;
+  width: 48px;
+  height: 28px;
+  margin: 0;
+  border: 1.5px solid var(--ink-900);
+  border-radius: 999px;
+  background: var(--ink-300);
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-out);
+}
+.switch::before {
+  content: "";
+  position: absolute;
+  top: 2.5px;
+  left: 3px;
+  width: 20px;
+  height: 20px;
+  border: 1.5px solid var(--ink-900);
+  border-radius: 999px;
+  background: var(--white);
+  transition: translate var(--dur-fast) var(--ease-out);
+}
+.switch:checked { background: var(--pen-green); }
+.switch:checked::before { translate: 19px 0; }
+.switch:focus-visible { outline: 3px solid var(--pen-blue); outline-offset: 2px; }
+.switch:disabled { opacity: 0.6; cursor: default; }
+.settings-group[hidden] { display: none; }
+
+/* The holidays tool (sventes.html). */
+.holidays { max-width: 760px; margin-inline: auto; display: grid; gap: var(--space-4); }
+.holidays[hidden], .holidays-view[hidden], .holiday-form[hidden], .holiday-more[hidden], #holidays-status[hidden] { display: none; }
+.holidays-view { display: grid; gap: var(--space-4); }
+.holidays-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3) var(--space-4); }
+.holidays-list { display: grid; gap: var(--space-3); margin: 0; padding: 0; list-style: none; }
+.holiday-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-5);
+  background: var(--paper-raised);
+  border: 1.5px solid var(--ink-900);
+  border-radius: var(--radius-md);
+  box-shadow: var(--stamp-sm);
+}
+.holiday-item.is-current { background: #FFF8D9; }
+.holiday-item-text { display: grid; flex: 1; gap: 2px; min-width: 0; }
+.holiday-item-name { font-size: 1.2rem; overflow-wrap: anywhere; }
+.holiday-item-meta { font-size: 0.9rem; line-height: 1.45; }
+.holiday-item .btn { flex-shrink: 0; }
+/* A logo (with its accessory) inside a 40×48 box, as in the menu. */
+.holiday-logo { display: inline-flex; align-items: flex-end; justify-content: center; flex-shrink: 0; width: 40px; height: 48px; padding-bottom: 4px; }
+.holiday-logo img { width: 28px; height: 28px; }
+.holiday-form { display: grid; gap: var(--space-5); }
+.holiday-row { display: grid; gap: var(--space-4); }
+@media (min-width: 560px) { .holiday-row { grid-template-columns: 1fr 1fr; } }
+.holiday-section { display: grid; gap: var(--space-3); min-width: 0; margin: 0; padding: var(--space-4) 0 0; border: 0; border-top: 1.5px solid rgba(32, 30, 27, 0.15); }
+.holiday-section-title { float: left; width: 100%; padding: 0; font-size: 1.05rem; font-weight: 700; }
+.holiday-more { display: grid; gap: var(--space-4); }
+.holiday-choices { display: grid; grid-template-columns: repeat(auto-fill, minmax(62px, 1fr)); gap: var(--space-2); }
+.holiday-choice { position: relative; display: grid; }
+.holiday-choice-label { height: 64px; }
+.holiday-choice-label .holiday-logo { padding-bottom: 2px; }
+.holiday-choice-label .brand-accessory { width: 40px; height: 48px; }
+.holiday-choice-label .holiday-pop-art { width: 38px; height: 38px; }
+.holiday-delete { margin-left: auto; }
+@media (max-width: 559px) {
+  .holiday-item { flex-wrap: wrap; padding: var(--space-4); }
+  .holiday-item-text { flex-basis: calc(100% - 64px); }
 }

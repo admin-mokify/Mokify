@@ -85,6 +85,23 @@
             <p class="text-muted" id="settings-status" role="status">Kraunama…</p>
           </section>
 
+          <section class="settings-group" id="settings-other" aria-labelledby="settings-other-title" hidden>
+            <h2 class="settings-group-title" id="settings-other-title">Kita</h2>
+
+            <div class="settings-item settings-switch-row" id="settings-pops-row">
+              <div class="settings-switch-name">
+                <label class="settings-item-title" for="settings-pops">Popai</label>
+                <span class="info-tip">
+                  <button type="button" class="info-tip-button" aria-label="Kas yra popai?" aria-describedby="pops-tip">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 11v6"/><path d="M12 7.5h.01"/></svg>
+                  </button>
+                  <span class="info-tip-bubble" id="pops-tip" role="tooltip">Kartais ekrano šone gali pasirodyti ženkliukas – jį paspaudus gausi tašką.</span>
+                </span>
+              </div>
+              <input type="checkbox" class="switch" id="settings-pops" role="switch" checked>
+            </div>
+          </section>
+
           <p class="form-error" id="settings-error" role="alert"></p>
         </div>
       </div>
