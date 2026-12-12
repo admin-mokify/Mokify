@@ -7076,7 +7076,9 @@ async function rollPop() {
   setTimeout(() => showPop(pop), 1500 + Math.random() * 2500);
 }
 
-function showPop(pop) {
+// `test`: a pop from the holidays tool's test button; clicking it plays
+// the same animation but asks nothing and gives no point.
+function showPop(pop, test = false) {
   if (document.querySelector('.pop')) return;
   const { label, markup } = POP_MAP.get(pop.icon);
   const btn = document.createElement('button');
@@ -7091,14 +7093,14 @@ function showPop(pop) {
   btn.addEventListener('click', async () => {
     if (btn.classList.contains('is-busy')) return;
     btn.classList.add('is-busy');
-    const session = await getSession();
-    const res = session
+    const session = test ? null : await getSession();
+    const res = test ? { ok: true, data: { ok: true } } : session
       ? await callApi('/rest/v1/rpc/pop_claim', { body: { p_pop: pop.id }, token: session.access_token })
       : { ok: false };
     if (res.ok && res.data && res.data.ok === true) {
       btn.classList.add('is-caught');
       btn.append(textEl('span', 'pop-plus', '+1'));
-      status.textContent = 'Gavai 1 tašką!';
+      status.textContent = test ? 'Bandomasis popas: taškas neskiriamas.' : 'Gavai 1 tašką!';
     } else {
       btn.classList.add('is-gone');
     }
@@ -7251,10 +7253,37 @@ function initHolidaysPage() {
     if (input) input.checked = true;
   };
 
+  // Testing pops: while the test button is on, a pop always appears (with
+  // the picked icon and the same delay and placing as on a real page), and
+  // "Perkrauti" shows a fresh one as if the page had been reloaded. It's
+  // only kept in memory, so reloading or leaving the page switches it off.
+  const testBtn = document.getElementById('holiday-pop-test');
+  const againBtn = document.getElementById('holiday-pop-again');
+  let testTimer = null;
+  const clearPops = () => {
+    clearTimeout(testTimer);
+    document.querySelectorAll('.pop').forEach((p) => p.remove());
+  };
+  const testPop = () => {
+    clearPops();
+    const icon = picked('pop') || POP_ICONS[0][0];
+    testTimer = setTimeout(() => showPop({ id: 'test', icon }, true), 1500 + Math.random() * 2500);
+  };
+  const setTesting = (on) => {
+    testBtn.setAttribute('aria-pressed', String(on));
+    testBtn.textContent = on ? 'Baigti bandymą' : 'Išbandyti popą';
+    againBtn.hidden = !on;
+    if (on) testPop();
+    else clearPops();
+  };
+  testBtn.addEventListener('click', () => setTesting(testBtn.getAttribute('aria-pressed') !== 'true'));
+  againBtn.addEventListener('click', testPop);
+
   countdownOn.addEventListener('change', () => { countdownFields.hidden = !countdownOn.checked; });
   popsOn.addEventListener('change', () => {
     popsFields.hidden = !popsOn.checked;
     if (popsOn.checked && !picked('pop')) pick('pop', POP_ICONS[0][0]);
+    if (!popsOn.checked) setTesting(false);
   });
 
   const setError = (input, message) => {
@@ -7342,6 +7371,7 @@ function initHolidaysPage() {
     window.scrollTo({ top: 0 });
   }
   function closeForm() {
+    setTesting(false);
     form.hidden = true;
     view.hidden = false;
   }
